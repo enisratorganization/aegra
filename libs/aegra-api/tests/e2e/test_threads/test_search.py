@@ -278,18 +278,18 @@ async def test_search_filters_by_ids_e2e() -> None:
                 "/threads/search",
                 json={"ids": created[:2], "limit": 10},
             )
-        assert resp.status_code == 200, resp.text
-        returned = {t["thread_id"] for t in resp.json()}
-        elog("ids filter result", sorted(returned))
-        assert returned == set(created[:2])
+            assert resp.status_code == 200, resp.text
+            returned = {t["thread_id"] for t in resp.json()}
+            elog("ids filter result", sorted(returned))
+            assert returned == set(created[:2])
 
-        # An id with no matching thread matches nothing.
-        resp = await http_client.post(
-            "/threads/search",
-            json={"ids": ["no-such-thread-id"], "limit": 10},
-        )
-        assert resp.status_code == 200, resp.text
-        assert resp.json() == []
+            # An id with no matching thread matches nothing.
+            resp = await http_client.post(
+                "/threads/search",
+                json={"ids": ["no-such-thread-id"], "limit": 10},
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json() == []
     finally:
         client = get_e2e_client()
         for thread_id in created:
