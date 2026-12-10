@@ -171,6 +171,62 @@ def _serialize_thread(thread_orm: ThreadORM, default_metadata: dict[str, Any] | 
     )
 
 
+async def _thread_state_fields(
+    thread_id: str,
+    graph_id: str | None,
+    user: User,
+) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+    """The thread's checkpoint `values` and pending `interrupts` for GET /threads/{id}.
+
+    Reads the same latest snapshot as /threads/{id}/state, shaped the way the
+    langgraph SDK's `Thread` schema expects: values from the checkpoint, and
+    interrupts keyed by the checkpoint namespace each pending task runs in.
+    Threads without a graph or snapshot, or whose state fails to load, get
+    empty dicts — the thread's status is authoritative either way.
+    """
+    if not graph_id:
+        return {}, {}
+
+    from aegra_api.services.langgraph_service import (
+        create_thread_config,
+        get_langgraph_service,
+    )
+
+    try:
+        langgraph_service = get_langgraph_service()
+        config: dict[str, Any] = create_thread_config(thread_id, user)
+        async with langgraph_service.get_graph(
+            graph_id,
+            config=config,
+            access_context="threads.read",
+            user=user,
+        ) as agent:
+            snapshot = await agent.with_config(config).aget_state(config)
+    except Exception:
+        logger.warning(
+            "Failed to read state for thread '%s'; returning empty values/interrupts", thread_id, exc_info=True
+        )
+        return {}, {}
+    if not snapshot:
+        return {}, {}
+
+    serializer = thread_state_service.serializer
+    values = serializer.serialize(getattr(snapshot, "values", None) or {})
+    interrupts: dict[str, list[dict[str, Any]]] = {}
+    for task in getattr(snapshot, "tasks", None) or ():
+        task_interrupts = serializer.serialize(getattr(task, "interrupts", None) or [])
+        if not task_interrupts:
+            continue
+        # A task's namespace lives on its (subgraph) snapshot's config; tasks
+        # running in the root graph have none.
+        state_config = getattr(getattr(task, "state", None), "config", None)
+        ns = ""
+        if isinstance(state_config, dict):
+            ns = str(state_config.get("configurable", {}).get("checkpoint_ns") or "")
+        interrupts[ns] = task_interrupts
+    return values if isinstance(values, dict) else {}, interrupts
+
+
 # --- Endpoints ---
 
 
@@ -342,7 +398,11 @@ async def get_thread(
     if not thread:
         raise HTTPException(404, f"Thread '{thread_id}' not found")
 
-    return _serialize_thread(thread)
+    serialized = _serialize_thread(thread)
+    serialized.values, serialized.interrupts = await _thread_state_fields(
+        thread_id, (thread.metadata_json or {}).get("graph_id"), user
+    )
+    return serialized
 
 
 @router.patch("/threads/{thread_id}", response_model=Thread, responses={**NOT_FOUND})
@@ -983,6 +1043,9 @@ async def search_threads(
     auth_filter = build_metadata_filter(ThreadORM.metadata_json, filters)
     if auth_filter is not None:
         stmt = stmt.where(auth_filter)
+
+    if request.ids:
+        stmt = stmt.where(ThreadORM.thread_id.in_(request.ids))
 
     if request.status:
         stmt = stmt.where(ThreadORM.status == request.status)

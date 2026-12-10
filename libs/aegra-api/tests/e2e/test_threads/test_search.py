@@ -236,16 +236,61 @@ async def test_search_returns_422_when_limit_exceeds_cap_e2e() -> None:
 
 @pytest.mark.e2e
 @pytest.mark.asyncio
-async def test_search_returns_422_for_unsupported_select_e2e() -> None:
-    """select must fail explicitly until thread projection is implemented."""
-    async with AsyncClient(base_url=settings.app.SERVER_URL, timeout=30.0) as http_client:
+async def test_search_accepts_select_and_extract_e2e() -> None:
+    """select/extract must not 422: SDK clients send them; responses are a superset."""
+    tag = f"select-{uuid.uuid4().hex[:8]}"
+    created = await _seed_three_threads(tag)
+    try:
+        async with AsyncClient(base_url=settings.app.SERVER_URL, timeout=30.0) as http_client:
+            resp = await http_client.post(
+                "/threads/search",
+                json={
+                    "metadata": {"search_test_tag": tag},
+                    "limit": 10,
+                    "select": ["thread_id", "status", "interrupts"],
+                    "extract": {"last_message": "values.messages[-1]"},
+                },
+            )
+        assert resp.status_code == 200, resp.text
+        returned = {t["thread_id"] for t in resp.json()}
+        elog("select/extract result", sorted(returned))
+        assert returned == set(created)
+        # Superset semantics: the full Thread shape comes back and no
+        # `extracted` key is invented (clients fall back to GET /threads/{id}).
+        for thread in resp.json():
+            assert {"thread_id", "status", "metadata", "created_at", "updated_at"} <= set(thread)
+            assert "extracted" not in thread
+    finally:
+        client = get_e2e_client()
+        for thread_id in created:
+            await client.threads.delete(thread_id)
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_search_filters_by_ids_e2e() -> None:
+    """ids narrows results to the requested threads (SDK clients search by id)."""
+    tag = f"ids-{uuid.uuid4().hex[:8]}"
+    created = await _seed_three_threads(tag)
+    try:
+        async with AsyncClient(base_url=settings.app.SERVER_URL, timeout=30.0) as http_client:
+            resp = await http_client.post(
+                "/threads/search",
+                json={"ids": created[:2], "limit": 10},
+            )
+        assert resp.status_code == 200, resp.text
+        returned = {t["thread_id"] for t in resp.json()}
+        elog("ids filter result", sorted(returned))
+        assert returned == set(created[:2])
+
+        # An id with no matching thread matches nothing.
         resp = await http_client.post(
             "/threads/search",
-            json={
-                "status": "interrupted",
-                "limit": 10,
-                "select": ["thread_id", "status", "interrupts"],
-            },
+            json={"ids": ["no-such-thread-id"], "limit": 10},
         )
-    assert resp.status_code == 422, resp.text
-    assert "select projection is not supported" in resp.text
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
+    finally:
+        client = get_e2e_client()
+        for thread_id in created:
+            await client.threads.delete(thread_id)

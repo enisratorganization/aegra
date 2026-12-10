@@ -5668,6 +5668,38 @@
             "title": "Metadata",
             "description": "Arbitrary metadata attached to the thread."
           },
+          "values": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values",
+            "description": "Current state values from the thread's latest checkpoint. Populated on GET /threads/{thread_id}; null elsewhere."
+          },
+          "interrupts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupts",
+            "description": "Interrupts raised by the thread's pending tasks, keyed by the checkpoint namespace each task runs in. Populated on GET /threads/{thread_id}; null elsewhere."
+          },
           "user_id": {
             "type": "string",
             "title": "User Id",
@@ -6029,6 +6061,21 @@
       },
       "ThreadSearchRequest": {
         "properties": {
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids",
+            "description": "Thread IDs to filter by (SDK-compatible)"
+          },
           "metadata": {
             "anyOf": [
               {
@@ -6067,7 +6114,22 @@
               }
             ],
             "title": "Select",
-            "description": "Response projection fields. Currently unsupported; non-null values return 422."
+            "description": "Response projection fields (SDK-compatible). Accepted but not applied: the response always includes all Thread fields (a superset)."
+          },
+          "extract": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extract",
+            "description": "Aliases to JSONB paths to extract from thread data (SDK-compatible). Accepted but not applied: responses carry no `extracted` field, so clients looking for one fall back to fetching the thread directly."
           },
           "limit": {
             "anyOf": [

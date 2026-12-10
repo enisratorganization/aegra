@@ -400,6 +400,9 @@ class TestGetThread:
         data = resp.json()
         assert data["thread_id"] == "test-123"
         assert data["metadata"]["purpose"] == "testing"
+        # No graph_id in metadata → empty values/interrupts (langgraph SDK shape).
+        assert data["values"] == {}
+        assert data["interrupts"] == {}
 
     def test_get_thread_not_found(self):
         """Test getting a non-existent thread"""
@@ -570,21 +573,35 @@ class TestSearchThreads:
         assert isinstance(data, list)
         assert len(data) == 3
 
-    def test_search_threads_rejects_unsupported_select(self: "TestSearchThreads", client: TestClient) -> None:
+    def test_search_threads_accepts_select_and_extract(self: "TestSearchThreads", client: TestClient) -> None:
+        """select/extract must not 422; the response stays a full Thread superset."""
         resp = client.post(
             "/threads/search",
             json={
-                "status": "interrupted",
                 "limit": 10,
                 "select": ["thread_id", "status", "interrupts"],
+                "extract": {"last_message": "values.messages[-1]"},
             },
         )
-        assert resp.status_code == 422
-        detail = resp.json()["detail"]
-        assert any(
-            error.get("loc") == ["body", "select"] and "select projection is not supported" in error.get("msg", "")
-            for error in detail
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert len(data) == 3
+        for thread in data:
+            assert {"thread_id", "status", "metadata", "created_at", "updated_at"} <= set(thread)
+            assert "extracted" not in thread
+
+    def test_search_threads_accepts_ids_filter(self: "TestSearchThreads", client: TestClient) -> None:
+        """ids is accepted at the request boundary (SDK clients send it).
+
+        The fake session ignores WHERE clauses, so actual id filtering is
+        asserted by the e2e suite (test_search_filters_by_ids_e2e).
+        """
+        resp = client.post(
+            "/threads/search",
+            json={"ids": ["thread-1", "thread-3"], "limit": 10},
         )
+        assert resp.status_code == 200, resp.text
+        assert isinstance(resp.json(), list)
 
     def test_search_threads_with_status(self, client):
         """Test searching with status filter"""

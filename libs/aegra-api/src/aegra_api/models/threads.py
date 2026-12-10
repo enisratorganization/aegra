@@ -108,6 +108,16 @@ class Thread(BaseModel):
     thread_id: str = Field(..., description="Unique identifier for the thread.")
     status: str = Field("idle", description="Current thread status: idle, busy, interrupted, or error.")
     metadata: dict[str, Any] = Field(default_factory=dict, description="Arbitrary metadata attached to the thread.")
+    values: dict[str, Any] | None = Field(
+        None,
+        description="Current state values from the thread's latest checkpoint. "
+        "Populated on GET /threads/{thread_id}; null elsewhere.",
+    )
+    interrupts: dict[str, list[dict[str, Any]]] | None = Field(
+        None,
+        description="Interrupts raised by the thread's pending tasks, keyed by the checkpoint "
+        "namespace each task runs in. Populated on GET /threads/{thread_id}; null elsewhere.",
+    )
     user_id: str = Field(..., description="Identifier of the user who owns this thread.")
     created_at: datetime = Field(..., description="Timestamp when the thread was created.")
     updated_at: datetime = Field(..., description="Timestamp when the thread was last updated.")
@@ -131,12 +141,21 @@ class ThreadList(BaseModel):
 class ThreadSearchRequest(BaseModel):
     """Request model for thread search"""
 
+    ids: list[str] | None = Field(None, description="Thread IDs to filter by (SDK-compatible)")
     metadata: dict[str, Any] | None = Field(None, description="Metadata filters")
     status: str | None = Field(None, description="Thread status filter (idle, busy, interrupted, error)")
     select: list[str] | None = Field(
         None,
         exclude=True,
-        description="Response projection fields. Currently unsupported; non-null values return 422.",
+        description="Response projection fields (SDK-compatible). Accepted but not applied: "
+        "the response always includes all Thread fields (a superset).",
+    )
+    extract: dict[str, str] | None = Field(
+        None,
+        exclude=True,
+        description="Aliases to JSONB paths to extract from thread data (SDK-compatible). "
+        "Accepted but not applied: responses carry no `extracted` field, so clients "
+        "looking for one fall back to fetching the thread directly.",
     )
     # None default + validate_default so omitted and JSON null share one resolver.
     limit: int | None = Field(
@@ -173,13 +192,6 @@ class ThreadSearchRequest(BaseModel):
         if v is not None:
             return validate_thread_status(v)
         return v
-
-    @field_validator("select")
-    @classmethod
-    def reject_unsupported_select(cls: type["ThreadSearchRequest"], v: list[str] | None) -> None:
-        if v is not None:
-            raise ValueError("select projection is not supported")
-        return None
 
 
 class ThreadSearchResponse(BaseModel):

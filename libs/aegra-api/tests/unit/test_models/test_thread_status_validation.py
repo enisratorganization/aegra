@@ -86,7 +86,7 @@ class TestThreadSearchRequestStatusValidation:
 
 
 class TestThreadSearchRequestSelectValidation:
-    """Tests for unsupported thread search response projection."""
+    """Tests for the SDK's select projection parameter (accepted, not applied)."""
 
     def test_thread_search_request_allows_omitted_select(self: "TestThreadSearchRequestSelectValidation") -> None:
         request = ThreadSearchRequest()
@@ -103,8 +103,10 @@ class TestThreadSearchRequestSelectValidation:
         assert "select" not in request.model_dump()
 
     @pytest.mark.parametrize("select", [[], ["thread_id"], ["interrupts"]])
-    def test_thread_search_request_rejects_non_null_select(
+    def test_thread_search_request_accepts_non_null_select(
         self: "TestThreadSearchRequestSelectValidation", select: list[str]
     ) -> None:
-        with pytest.raises(ValueError, match="select projection is not supported"):
-            ThreadSearchRequest(select=select)
+        """SDK clients send select; it validates (and is excluded from the auth payload)."""
+        request = ThreadSearchRequest(select=select)
+        assert request.select == select
+        assert "select" not in request.model_dump()
